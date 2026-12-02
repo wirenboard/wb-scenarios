@@ -244,7 +244,7 @@ ThermostatScenario extends ScenarioBase
         │   ├── ruleTempChanged        # whenChanged tempSensor
         │   │   → обновить curTemp VD, пересчитать нагрев
         │   ├── ruleSetScStatus        # whenChanged rule_enabled
-        │   │   → ON: пересчитать нагрев, OFF: turnOffAllActuators
+        │   │   → ON: пересчитать нагрев, OFF: turnOffAllActuators (если isStarted)
         │   └── ruleSetTargetTemp      # whenChanged target_temperature
         │       → сохранить в PS, пересчитать нагрев
         │
@@ -252,11 +252,11 @@ ThermostatScenario extends ScenarioBase
         │   ├── ruleTempChanged        # whenChanged tempSensor
         │   │   → только обновить curTemp VD
         │   ├── ruleSetScStatus        # whenChanged rule_enabled
-        │   │   → ON: startPidMode(), OFF: stopPidMode()
+        │   │   → ON: startPidMode(), OFF: stopPidMode() (если isStarted)
         │   ├── ruleSetTargetTemp      # whenChanged target_temperature
         │   │   → сохранить в PS (PID подхватит на следующем цикле)
         │   └── rulePidReset           # whenChanged pid_reset
-        │       → сброс интегральной суммы и перезапуск цикла
+        │       → сброс интегральной суммы, перезапуск цикла (если isStarted)
         │
         └── Общие правила ошибок:
             ├── ruleSensorErr          # whenChanged tempSensor#error
@@ -337,9 +337,11 @@ minOnTimeSec предотвращает слишком короткие импу
 
 ### 8.5. Подавление ложного выключения при старте
 
-При восстановлении rule_enabled = false из хранилища после перезагрузки wb-rules
-первое событие выключения игнорируется (suppressNextDisable), чтобы не сбрасывать
-вручную включенные актуаторы.
+Правило выключения выключает актуаторы, только если термостат запущен
+(`isStarted`). При старте wb-rules базовый класс пишет rule_enabled
+из хранилища, только если значение отличается от текущего. Термостат
+в этот момент не запущен, и вручную включенные актуаторы не сбрасываются,
+пришло выключение или нет.
 
 ---
 

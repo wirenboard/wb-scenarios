@@ -63,11 +63,10 @@ function PidControllerScenario() {
   this.ctx = {
     errorTimers: {}, // Timers for error handling debounce
     errorCheckTimeoutMs: 10000, // 10s debounce time for errors
-    // Suppress the first disable event after init when storage says disabled.
-    // wb-rules creates VD with rule_enabled=true (forceDefault), then base class
-    // restores rule_enabled=false from storage, which fires the disable rule and
-    // would otherwise reset user-controlled actuators on every wb-rules restart.
-    suppressNextDisable: false,
+    // True while the calculation cycle operates. The disable rule stops only
+    // a started cycle. At start, the base class can write rule_enabled=false
+    // from storage or not, and the actuators stay as they are.
+    isStarted: false,
     // PID mode state
     pid: null, // PidEngine instance
     cycleTimerId: null, // setTimeout ID for next cycle
@@ -473,6 +472,8 @@ function cancelCycleTimer(ctx) {
  * @param {PidControllerConfig} cfg - Configuration
  */
 function startPidCycle(self, cfg) {
+  cancelCycleTimer(self.ctx);
+  self.ctx.isStarted = true;
   self.ctx.pidOutput = 0;
   self.ctx.lastComputeTime = null; // Reset timestamp on start
   runCalculationCycle(self, cfg);
@@ -486,6 +487,7 @@ function startPidCycle(self, cfg) {
  */
 function stopPidCycle(self, cfg) {
   cancelCycleTimer(self.ctx);
+  self.ctx.isStarted = false;
   resetActuatorsToMin(cfg.actuators);
   if (self.ctx.pid) {
     self.ctx.pid.reset();
@@ -621,7 +623,6 @@ function createErrChangeRule(
  */
 function createRules(self, cfg) {
   var vdCtrlCurValue = self.vd.devObj.getControl(vdCtrl.currentValue);
-  var vdCtrlEnable = self.vd.devObj.getControl(vdCtrl.ruleEnabled);
 
   var ruleId = null;
 
@@ -646,9 +647,8 @@ function createRules(self, cfg) {
       if (newValue) {
         startPidCycle(self, cfg);
       } else {
-        if (self.ctx.suppressNextDisable) {
-          self.ctx.suppressNextDisable = false;
-          log.debug('Skipping initial disable from storage restore');
+        if (!self.ctx.isStarted) {
+          log.debug('PID calculation cycle is not started, skipping stop');
           return;
         }
         stopPidCycle(self, cfg);
@@ -691,8 +691,7 @@ function createRules(self, cfg) {
       self.ctx.lastComputeTime = null; // Reset timestamp on PID reset
       log.debug('PID reset by user');
 
-      cancelCycleTimer(self.ctx);
-      if (vdCtrlEnable.getValue()) {
+      if (self.ctx.isStarted) {
         startPidCycle(self, cfg);
       }
     },
@@ -833,9 +832,6 @@ PidControllerScenario.prototype.initSpecific = function (deviceTitle, cfg) {
 
   if (rulesCreated) {
     var enabledFromStorage = this.getPsUserSetting(vdCtrl.ruleEnabled, true);
-    if (!enabledFromStorage) {
-      this.ctx.suppressNextDisable = true;
-    }
 
     this.ctx.pid = new PidEngine(
       cfg.pidCoefficients.kp,
