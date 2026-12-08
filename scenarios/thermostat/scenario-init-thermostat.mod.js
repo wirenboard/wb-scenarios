@@ -33,15 +33,12 @@ var log = new Logger('WBSC-' + CFG.scenarioTypeStr + '-init');
  */
 function toCircuitCfg(scenarioCircuitCfg) {
   var block = scenarioCircuitCfg || {};
-  var limits = block.temperatureLimits || {};
   return {
-    targetTemp: block.targetTemperature,
-    tempLimitsMin: limits.min,
-    tempLimitsMax: limits.max,
     actuators: block.actuators,
     controlMode: block.controlMode,
     hysteresis: block.hysteresis,
     pidSettings: block.pidSettings,
+    targetTempOffset: block.targetTemperatureOffset,
   };
 }
 
@@ -56,8 +53,11 @@ function initializeScenario(scenarioCfg) {
   var scenario = new CustomTypeSc();
   var cfg = {
     idPrefix: scenarioCfg.idPrefix,
-    tempSensor: scenarioCfg.temperatureSensor,
+    targetTemp: scenarioCfg.targetTemperature,
+    tempLimitsMin: scenarioCfg.temperatureLimits.min,
+    tempLimitsMax: scenarioCfg.temperatureLimits.max,
     targetTempStep: scenarioCfg.targetTemperatureStep,
+    tempSensor: scenarioCfg.temperatureSensor,
   };
   if (scenarioCfg.isHeatingEnabled) {
     cfg.heating = toCircuitCfg(scenarioCfg.heating);

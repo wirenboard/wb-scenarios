@@ -58,13 +58,14 @@ migrate_add_devices_control_version() {
 }
 
 # Migration: thermostat heating and cooling circuits
-# Added in 1.10.9 (2026-11-17)
-# Moves the circuit settings of the thermostat into the "heating" block,
-# enables heating and disables cooling.
+# Added in 1.10.11 (2026-12-02)
+# Moves the regulator settings of the thermostat into the "heating" block,
+# enables heating and disables cooling. The target temperature and its
+# limits stay in the scenario.
 # Thermostat config version 3 -> 4
 migrate_thermostat_circuits() {
     apply_migration "$1" '.scenarioType == "thermostat" and .componentVersion == 3' \
-        '["targetTemperature", "temperatureLimits", "controlMode", "hysteresis", "pidSettings", "actuators"] as $keys
+        '["controlMode", "hysteresis", "pidSettings", "actuators"] as $keys
         | with_entries(select(.key | IN($keys[]))) as $heating
         | del(.[$keys[]]) + { isHeatingEnabled: true, heating: $heating, isCoolingEnabled: false }' 4
 }

@@ -1,8 +1,9 @@
 /**
  * @file thermostat.mod.js - ES5 module for wb-rules v2.34
  * @description Thermostat scenario class that extends ScenarioBase
- *     Heating and cooling circuits share the temperature sensor. One circuit
- *     regulates at a time, circuit-switcher.mod.js picks it by the temperature.
+ *     Heating and cooling circuits share the temperature sensor and the
+ *     target temperature. One circuit regulates at a time,
+ *     circuit-switcher.mod.js picks it by the mode and the temperature.
  *     Regulators of the circuits live in thermostat-hysteresis.mod.js and
  *     thermostat-pid.mod.js
  *
@@ -64,13 +65,13 @@ var thermostatActionsTable = {
 
 /**
  * @typedef {Object} ThermostatCircuitConfig
- * @property {number} targetTemp - Target temperature set by the user
- * @property {number} tempLimitsMin - Lower limit for temperature setting
- * @property {number} tempLimitsMax - Upper limit for temperature setting
  * @property {Array<ActuatorConfig>} actuators - List of output controls
  * @property {'hysteresis'|'pid'} controlMode - Control algorithm selector
  * @property {number} [hysteresis] - Switching range (°C), hysteresis mode
  * @property {PidSettings} [pidSettings] - PID settings, PID mode
+ * @property {number} [targetTempOffset] - Cooling only. Gap between heating
+ *   and cooling (°C): with heating enabled too cooling holds the target
+ *   temperature plus this gap. Defaults to 2
  */
 
 /**
@@ -80,9 +81,11 @@ var thermostatActionsTable = {
  * @property {string} tempSensor - Name of the input control topic - monitored
  *   Example: temperature sensor whose value should be tracked
  *   'temp_sensor/temp_value'
+ * @property {number} targetTemp - Target temperature set by the user
+ * @property {number} tempLimitsMin - Lower limit for temperature setting
+ * @property {number} tempLimitsMax - Upper limit for temperature setting
  * @property {number} [targetTempStep] - Slider step of the target temperature
- *   controls of both circuits, published as the control precision.
- *   Defaults to 0.1
+ *   control, published as the control precision. Defaults to 0.1
  * @property {ThermostatCircuitConfig} [heating] - Heating circuit,
  *   absent when heating is off
  * @property {ThermostatCircuitConfig} [cooling] - Cooling circuit,
@@ -115,23 +118,20 @@ function ThermostatScenario() {
   /**
    * Context object for storing scenario runtime state
    *
-   * Target temperature of each circuit is persisted via ScenarioBase PS API:
-   *   this.getPsUserSetting('heatingTargetTemp', defaultValue)
-   *   this.setPsUserSetting('heatingTargetTemp', value)
+   * Target temperature and mode are persisted via ScenarioBase PS API:
+   *   this.getPsUserSetting('targetTemp', defaultValue)
+   *   this.setPsUserSetting('targetTemp', value)
    *
    * One persistent-storage for all scenarios of this type,
-   * contains target temperature set by user in virtual device.
+   * contains target temperature and mode set by user in virtual device.
    * Stored in common storage "wb-scenarios-common-persistent-data":
    * @example
    *   scenariosRegistry = {
    *     "bathroom_floor": {
-   *       "userSettings": { "heatingTargetTemp": 22 }
-   *     },
-   *     "kitchen_heater": {
-   *       "userSettings": { "heatingTargetTemp": 24 }
+   *       "userSettings": { "targetTemp": 22 }
    *     },
    *     "living_room": {
-   *       "userSettings": { "heatingTargetTemp": 21, "coolingTargetTemp": 25 }
+   *       "userSettings": { "targetTemp": 23, "mode": 0 }
    *     },
    *     ...
    *   }
@@ -141,11 +141,6 @@ function ThermostatScenario() {
   this.ctx = {
     errorTimers: {}, // Timers for error handling debounce
     errorCheckTimeoutMs: 10000, // 10s debounce time for errors
-    // Suppress the first disable event after init when storage says disabled.
-    // wb-rules creates VD with rule_enabled=true (forceDefault), then base class
-    // restores rule_enabled=false from storage, which fires the disable rule and
-    // would otherwise reset user-controlled actuators on every wb-rules restart.
-    suppressNextDisable: false,
     circuits: {}, // Enabled circuits by name
     switcher: null, // Picks the active circuit, created in initSpecific
   };
@@ -158,7 +153,34 @@ ThermostatScenario.prototype.constructor = ThermostatScenario;
  */
 var vdCtrl = {
   ruleEnabled: 'rule_enabled',
+  mode: 'mode',
+  targetTemp: 'target_temperature',
+  coolingTargetTemp: 'cooling_target_temperature',
   curTemp: 'current_temperature',
+};
+
+/**
+ * Values of the mode control, shown when heating and cooling are both enabled
+ * @enum {number}
+ */
+var ThermostatMode = {
+  AUTO: 0,
+  HEATING: 1,
+  COOLING: 2,
+};
+
+/**
+ * Default and minimum gap between heating and cooling (°C)
+ */
+var DEFAULT_COOLING_TARGET_TEMP_OFFSET = 2;
+var MIN_COOLING_TARGET_TEMP_OFFSET = 1;
+
+/**
+ * PersistentStorage keys of the values set from the virtual device
+ */
+var storageKeys = {
+  targetTemp: 'targetTemp',
+  mode: 'mode',
 };
 
 /**
@@ -166,10 +188,6 @@ var vdCtrl = {
  */
 var circuitTitles = {
   heating: {
-    targetTemp: {
-      en: 'Heating Setpoint',
-      ru: 'Заданная температура нагрева',
-    },
     actuatorStatus: { en: 'Heating Status', ru: 'Статус нагрева' },
     outputPower: { en: 'Heating Power', ru: 'Мощность нагрева' },
     outputTiming: {
@@ -179,10 +197,6 @@ var circuitTitles = {
     pidReset: { en: 'Reset Heating PID', ru: 'Сброс ПИД нагрева' },
   },
   cooling: {
-    targetTemp: {
-      en: 'Cooling Setpoint',
-      ru: 'Заданная температура охлаждения',
-    },
     actuatorStatus: { en: 'Cooling Status', ru: 'Статус охлаждения' },
     outputPower: { en: 'Cooling Power', ru: 'Мощность охлаждения' },
     outputTiming: {
@@ -197,8 +211,8 @@ var circuitTitles = {
  * Order of the first circuit control on the card
  */
 var circuitFirstCtrlOrder = {
-  heating: 3,
-  cooling: 8,
+  heating: 6,
+  cooling: 10,
 };
 
 /**
@@ -208,7 +222,6 @@ var circuitFirstCtrlOrder = {
  */
 function getCircuitCtrlIds(circuitName) {
   return {
-    targetTemp: circuitName + '_target_temperature',
     actuatorStatus: circuitName + '_actuator_status',
     outputPower: circuitName + '_output_power',
     outputTiming: circuitName + '_output_timing',
@@ -227,15 +240,6 @@ function getCircuitRuleNamePrefix(self, circuitName) {
 }
 
 /**
- * PersistentStorage key of the circuit setpoint set from the virtual device
- * @param {HeatFlowDirection} circuitName - Circuit name
- * @returns {string} Storage key
- */
-function getTargetTempStorageKey(circuitName) {
-  return circuitName + 'TargetTemp';
-}
-
-/**
  * Names of the enabled circuits
  * @param {ThermostatConfig} cfg - Configuration object
  * @returns {Array<HeatFlowDirection>} Enabled circuit names
@@ -246,6 +250,55 @@ function getEnabledCircuitNames(cfg) {
       return !!cfg[circuitName];
     }
   );
+}
+
+/**
+ * Checks whether heating and cooling are both enabled. Only then the card
+ * has the mode and the cooling target temperature
+ * @param {ThermostatConfig} cfg - Configuration object
+ * @returns {boolean} True if both circuits are enabled
+ */
+function hasBothCircuits(cfg) {
+  return getEnabledCircuitNames(cfg).length === 2;
+}
+
+/**
+ * Gap between heating and cooling
+ * @param {ThermostatCircuitConfig} coolingCfg - Cooling circuit configuration
+ * @returns {number} Gap (°C)
+ */
+function getCoolingTargetTempOffset(coolingCfg) {
+  return coolingCfg.targetTempOffset !== undefined
+    ? coolingCfg.targetTempOffset
+    : DEFAULT_COOLING_TARGET_TEMP_OFFSET;
+}
+
+/**
+ * Target temperature of cooling when heating is enabled too
+ * @param {ThermostatConfig} cfg - Configuration object
+ * @param {number} targetTemp - Target temperature on the card
+ * @returns {number} Target temperature plus the gap (°C)
+ */
+function getCoolingTargetTemp(cfg, targetTemp) {
+  var coolingTargetTemp =
+    targetTemp + getCoolingTargetTempOffset(cfg.cooling);
+  // Rounding removes the float error of the sum, like 23.400000000000002
+  return Math.round(coolingTargetTemp * 100) / 100;
+}
+
+/**
+ * Circuit that works alone in the mode
+ * @param {ThermostatMode} mode - Value of the mode control
+ * @returns {HeatFlowDirection|null} Circuit name, null in the auto mode
+ */
+function getSelectedCircuitName(mode) {
+  if (mode === ThermostatMode.HEATING) {
+    return HeatFlowDirection.HEATING;
+  }
+  if (mode === ThermostatMode.COOLING) {
+    return HeatFlowDirection.COOLING;
+  }
+  return null;
 }
 
 /**
@@ -261,6 +314,8 @@ ThermostatScenario.prototype.generateNames = function (idPrefix) {
     vDevice: scenarioPrefix + idPrefix,
     ruleTempChanged: baseRuleName + 'temp_changed',
     ruleSetScStatus: baseRuleName + 'set_sc_status',
+    ruleSetTargetTemp: baseRuleName + 'set_target_t',
+    ruleSetMode: baseRuleName + 'set_mode',
     ruleSensorErr: baseRuleName + 'sensor_error_changed',
   };
 };
@@ -283,17 +338,13 @@ ThermostatScenario.prototype.defineControlsWaitConfig = function (cfg) {
 };
 
 /**
- * A critical error of a used channel outranks crossed setpoints,
- * and both outrank the runtime enable switch.
+ * A critical error of a used channel outranks the runtime enable switch.
  * @param {boolean} isEnabled - Position of the runtime enable switch
  * @returns {number} ScenarioState constant
  */
 ThermostatScenario.prototype.computeState = function (isEnabled) {
   if (hasAnyCriticalErr(this.cfg)) {
     return ScenarioState.USED_CONTROL_ERROR;
-  }
-  if (this.ctx.switcher.isSetpointsCrossed) {
-    return ScenarioState.CONFIG_INVALID;
   }
   return ScenarioBase.prototype.computeState.call(this, isEnabled);
 };
@@ -305,27 +356,6 @@ ThermostatScenario.prototype.computeState = function (isEnabled) {
  * @returns {boolean} True if configuration is valid, false otherwise
  */
 function validateCircuitCfg(circuitName, cfg) {
-  var isLimitsCorrect = cfg.tempLimitsMin < cfg.tempLimitsMax;
-  if (!isLimitsCorrect) {
-    log.error(
-      '{}: Thermostat validation error: temperature limit "Min" = "{}" must be less than "Max" = "{}"',
-      circuitName,
-      cfg.tempLimitsMin,
-      cfg.tempLimitsMax
-    );
-  }
-
-  var isTargetTempCorrect =
-    cfg.targetTemp >= cfg.tempLimitsMin &&
-    cfg.targetTemp <= cfg.tempLimitsMax;
-  if (!isTargetTempCorrect) {
-    log.error(
-      '{}: Thermostat validation error: target temperature "{}" must be in the range from "Min" to "Max"',
-      circuitName,
-      cfg.targetTemp
-    );
-  }
-
   var isHysteresisCorrect = true;
   if (cfg.controlMode === 'hysteresis') {
     if (!(cfg.hysteresis > 0)) {
@@ -499,12 +529,7 @@ function validateCircuitCfg(circuitName, cfg) {
     }
   }
 
-  var isCfgValid =
-    isLimitsCorrect &&
-    isTargetTempCorrect &&
-    isHysteresisCorrect &&
-    isActuatorsValid &&
-    isPidValid;
+  var isCfgValid = isHysteresisCorrect && isActuatorsValid && isPidValid;
 
   return isCfgValid;
 }
@@ -520,6 +545,25 @@ ThermostatScenario.prototype.validateCfg = function (cfg) {
     log.error(
       'Thermostat validation error: target temperature step must be a number > 0, but got "{}"',
       cfg.targetTempStep
+    );
+  }
+
+  var isLimitsCorrect = cfg.tempLimitsMin < cfg.tempLimitsMax;
+  if (!isLimitsCorrect) {
+    log.error(
+      'Thermostat validation error: temperature limit "Min" = "{}" must be less than "Max" = "{}"',
+      cfg.tempLimitsMin,
+      cfg.tempLimitsMax
+    );
+  }
+
+  var isTargetTempCorrect =
+    cfg.targetTemp >= cfg.tempLimitsMin &&
+    cfg.targetTemp <= cfg.tempLimitsMax;
+  if (!isTargetTempCorrect) {
+    log.error(
+      'Thermostat validation error: target temperature "{}" must be in the range from "Min" to "Max"',
+      cfg.targetTemp
     );
   }
 
@@ -574,24 +618,32 @@ ThermostatScenario.prototype.validateCfg = function (cfg) {
     }
   }
 
-  var isCircuitsCompatible = true;
-  if (isCircuitsValid && circuitNames.length === 2) {
-    if (cfg.heating.targetTemp >= cfg.cooling.targetTemp) {
+  // The gap works only when both circuits are enabled
+  var isCoolingOffsetCorrect = true;
+  if (hasBothCircuits(cfg)) {
+    var coolingOffset = getCoolingTargetTempOffset(cfg.cooling);
+    if (
+      typeof coolingOffset !== 'number' ||
+      coolingOffset < MIN_COOLING_TARGET_TEMP_OFFSET
+    ) {
       log.error(
-        'Thermostat validation error: heating target temperature "{}" must be below cooling target temperature "{}"',
-        cfg.heating.targetTemp,
-        cfg.cooling.targetTemp
+        '{}: Thermostat validation error: gap between heating and cooling must be a number >= {}, but got "{}"',
+        HeatFlowDirection.COOLING,
+        MIN_COOLING_TARGET_TEMP_OFFSET,
+        coolingOffset
       );
-      isCircuitsCompatible = false;
+      isCoolingOffsetCorrect = false;
     }
   }
 
   return (
     isTargetTempStepCorrect &&
+    isLimitsCorrect &&
+    isTargetTempCorrect &&
     isTempSensorValid &&
     isCircuitsValid &&
     isActuatorsUnique &&
-    isCircuitsCompatible
+    isCoolingOffsetCorrect
   );
 };
 
@@ -600,9 +652,8 @@ ThermostatScenario.prototype.validateCfg = function (cfg) {
  * @param {ThermostatScenario} self - Reference to the ThermostatScenario instance
  * @param {ThermostatConfig} cfg - Configuration object
  * @param {HeatFlowDirection} circuitName - Circuit name
- * @param {number} initialTemp - Initial value for the target temperature
  */
-function addCircuitControls(self, cfg, circuitName, initialTemp) {
+function addCircuitControls(self, cfg, circuitName) {
   var circuitCfg = cfg[circuitName];
   var ctrlIds = getCircuitCtrlIds(circuitName);
   var titles = circuitTitles[circuitName];
@@ -610,23 +661,12 @@ function addCircuitControls(self, cfg, circuitName, initialTemp) {
 
   /** @type {ControlOptions} */
   var controlCfg = {
-    title: titles.targetTemp,
-    type: 'range',
-    value: initialTemp,
-    min: circuitCfg.tempLimitsMin,
-    max: circuitCfg.tempLimitsMax,
-    precision: getRangeStep(cfg.targetTempStep),
-    order: order,
-  };
-  self.vd.devObj.addControl(ctrlIds.targetTemp, controlCfg);
-
-  controlCfg = {
     title: titles.actuatorStatus,
     type: 'switch',
     // Default to OFF: the circuit is started explicitly by the scenario logic.
     value: false,
     forceDefault: true,
-    order: order + 1,
+    order: order,
     readonly: true,
   };
   self.vd.devObj.addControl(ctrlIds.actuatorStatus, controlCfg);
@@ -637,7 +677,7 @@ function addCircuitControls(self, cfg, circuitName, initialTemp) {
       type: 'value',
       value: 0,
       units: '%',
-      order: order + 2,
+      order: order + 1,
       readonly: true,
     };
     self.vd.devObj.addControl(ctrlIds.outputPower, controlCfg);
@@ -646,7 +686,7 @@ function addCircuitControls(self, cfg, circuitName, initialTemp) {
       title: titles.outputTiming,
       type: 'text',
       value: '-',
-      order: order + 3,
+      order: order + 2,
       readonly: true,
     };
     self.vd.devObj.addControl(ctrlIds.outputTiming, controlCfg);
@@ -654,7 +694,7 @@ function addCircuitControls(self, cfg, circuitName, initialTemp) {
     controlCfg = {
       title: titles.pidReset,
       type: 'pushbutton',
-      order: order + 4,
+      order: order + 3,
     };
     self.vd.devObj.addControl(ctrlIds.pidReset, controlCfg);
   }
@@ -664,12 +704,73 @@ function addCircuitControls(self, cfg, circuitName, initialTemp) {
  * Adds required custom controls cells to the virtual device
  * @param {ThermostatScenario} self - Reference to the ThermostatScenario instance
  * @param {ThermostatConfig} cfg - Configuration object
- * @param {Object<string, number>} initialTemps - Initial target temperature
- *   of each enabled circuit by name
+ * @param {number} initialTemp - Initial value for the target temperature
+ * @param {ThermostatMode} initialMode - Initial value for the mode
  */
-function addCustomControlsToVirtualDevice(self, cfg, initialTemps) {
+function addCustomControlsToVirtualDevice(
+  self,
+  cfg,
+  initialTemp,
+  initialMode
+) {
+  var isBothCircuits = hasBothCircuits(cfg);
+
   /** @type {ControlOptions} */
-  var controlCfg = {
+  var controlCfg;
+
+  // One circuit has nothing to choose from
+  if (isBothCircuits) {
+    var modeTitles = {};
+    modeTitles[ThermostatMode.AUTO] = { en: 'Auto', ru: 'Авто' };
+    modeTitles[ThermostatMode.HEATING] = { en: 'Heating', ru: 'Нагрев' };
+    modeTitles[ThermostatMode.COOLING] = { en: 'Cooling', ru: 'Охлаждение' };
+    controlCfg = {
+      title: {
+        en: 'Operating Mode',
+        ru: 'Режим работы',
+      },
+      type: 'value',
+      value: initialMode,
+      forceDefault: true,
+      readonly: false, // A 'value' control is read-only unless told otherwise
+      enum: modeTitles,
+      order: 2,
+    };
+    self.vd.devObj.addControl(vdCtrl.mode, controlCfg);
+  }
+
+  controlCfg = {
+    title: {
+      en: 'Target Temperature',
+      ru: 'Заданная температура',
+    },
+    type: 'range',
+    value: initialTemp,
+    min: cfg.tempLimitsMin,
+    max: cfg.tempLimitsMax,
+    precision: getRangeStep(cfg.targetTempStep),
+    order: 3,
+  };
+  self.vd.devObj.addControl(vdCtrl.targetTemp, controlCfg);
+
+  // With one circuit it holds the target temperature itself
+  if (isBothCircuits) {
+    controlCfg = {
+      title: {
+        en: 'Cooling Target Temperature',
+        ru: 'Заданная температура охлаждения',
+      },
+      type: 'value',
+      units: 'deg C',
+      value: getCoolingTargetTemp(cfg, initialTemp),
+      forceDefault: true,
+      order: 4,
+      readonly: true,
+    };
+    self.vd.devObj.addControl(vdCtrl.coolingTargetTemp, controlCfg);
+  }
+
+  controlCfg = {
     title: {
       en: 'Current Temperature',
       ru: 'Текущая температура',
@@ -678,13 +779,13 @@ function addCustomControlsToVirtualDevice(self, cfg, initialTemps) {
     units: 'deg C',
     value: dev[cfg.tempSensor],
     forceDefault: true,
-    order: 2,
+    order: 5,
     readonly: true,
   };
   self.vd.devObj.addControl(vdCtrl.curTemp, controlCfg);
 
   getEnabledCircuitNames(cfg).forEach(function addControls(circuitName) {
-    addCircuitControls(self, cfg, circuitName, initialTemps[circuitName]);
+    addCircuitControls(self, cfg, circuitName);
   });
 }
 
@@ -723,8 +824,10 @@ function applyToActuators(actuators, shouldWork) {
  */
 function createCircuit(self, circuitName, circuitCfg) {
   var ctrlIds = getCircuitCtrlIds(circuitName);
-  var vdCtrlTargetTemp = self.vd.devObj.getControl(ctrlIds.targetTemp);
+  var vdCtrlTargetTemp = self.vd.devObj.getControl(vdCtrl.targetTemp);
   var vdCtrlStatus = self.vd.devObj.getControl(ctrlIds.actuatorStatus);
+  var isOffsetUsed =
+    circuitName === HeatFlowDirection.COOLING && hasBothCircuits(self.cfg);
 
   // The regulator reads the temperature and the setpoint and turns
   // the circuit on or off only through these functions
@@ -735,8 +838,14 @@ function createCircuit(self, circuitName, circuitCfg) {
     getTemperature: function getTemperature() {
       return dev[self.cfg.tempSensor];
     },
+    // With heating enabled too cooling holds the target temperature plus
+    // the gap in any mode, so heating and cooling do not follow each other
     getSetpoint: function getSetpoint() {
-      return vdCtrlTargetTemp.getValue();
+      var targetTemp = vdCtrlTargetTemp.getValue();
+      if (isOffsetUsed) {
+        return getCoolingTargetTemp(self.cfg, targetTemp);
+      }
+      return targetTemp;
     },
     // Writes the channels of the circuit and its status on the card
     setWorking: function setWorking(shouldWork) {
@@ -780,32 +889,10 @@ function createCircuit(self, circuitName, circuitCfg) {
 /**
  * Checks whether the circuits may regulate
  * @param {ThermostatScenario} self - Reference to the ThermostatScenario instance
- * @returns {boolean} True if the scenario is enabled and setpoints are valid
+ * @returns {boolean} True if the scenario is enabled
  */
 function canRegulate(self) {
-  var isEnabled = self.vd.devObj.getControl(vdCtrl.ruleEnabled).getValue();
-  return isEnabled && !self.ctx.switcher.isSetpointsCrossed;
-}
-
-/**
- * Checks the setpoints and marks both setpoint controls with an error
- * while the heating setpoint is not below the cooling one
- * @param {ThermostatScenario} self - Reference to the ThermostatScenario instance
- * @returns {boolean} True if the check result changed
- */
-function updateSetpointsCrossing(self) {
-  var switcher = self.ctx.switcher;
-  if (!switcher.checkSetpoints()) {
-    return false;
-  }
-
-  var ctrlError = switcher.isSetpointsCrossed ? 'r' : '';
-  Object.keys(self.ctx.circuits).forEach(function markSetpoint(name) {
-    self.vd.devObj
-      .getControl(getCircuitCtrlIds(name).targetTemp)
-      .setError(ctrlError);
-  });
-  return true;
+  return self.vd.devObj.getControl(vdCtrl.ruleEnabled).getValue();
 }
 
 /**
@@ -957,27 +1044,19 @@ function createErrChangeRule(
  * Restore target temperature from persistent storage (if saved previously)
  * If the stored value is invalid or missing, we use cfg.targetTemp and save it
  *
- * Heating also reads the targetTemp key stored before the circuits split.
  * Includes one-time migration from old PersistentStorage('wbscThermostatSettings')
  *
  * @param {ThermostatScenario} self - Reference to the ThermostatScenario instance
- * @param {HeatFlowDirection} circuitName - Circuit name
- * @param {ThermostatCircuitConfig} cfg - Circuit configuration
+ * @param {ThermostatConfig} cfg - Configuration object
  * @returns {number} The target temperature to use
  */
-function restoreTargetTemperature(self, circuitName, cfg) {
-  var storageKey = getTargetTempStorageKey(circuitName);
+function restoreTargetTemperature(self, cfg) {
+  var storageKey = storageKeys.targetTemp;
   var storedTemp = self.getPsUserSetting(storageKey, undefined);
-  var isHeating = circuitName === HeatFlowDirection.HEATING;
-
-  // Heating setpoint stored before the circuits split
-  if (storedTemp === undefined && isHeating) {
-    storedTemp = self.getPsUserSetting('targetTemp', undefined);
-  }
 
   // TODO(Valerii 2026-03-20): Remove old storage migration after one year
   // Migration from old PersistentStorage('wbscThermostatSettings')
-  if (storedTemp === undefined && isHeating) {
+  if (storedTemp === undefined) {
     try {
       var oldPs = new PersistentStorage('wbscThermostatSettings', {
         global: true,
@@ -1032,61 +1111,34 @@ function restoreTargetTemperature(self, circuitName, cfg) {
 }
 
 /**
+ * Restore the mode from persistent storage (if saved previously)
+ * @param {ThermostatScenario} self - Reference to the ThermostatScenario instance
+ * @returns {ThermostatMode} The mode to use
+ */
+function restoreMode(self) {
+  var storedMode = self.getPsUserSetting(storageKeys.mode, undefined);
+  var isValidStoredMode =
+    storedMode === ThermostatMode.AUTO ||
+    storedMode === ThermostatMode.HEATING ||
+    storedMode === ThermostatMode.COOLING;
+  return isValidStoredMode ? storedMode : ThermostatMode.AUTO;
+}
+
+/**
  * Creates the rules of one circuit
  * @param {ThermostatScenario} self - Reference to the ThermostatScenario instance
  * @param {Circuit} circuit - Circuit runtime
  * @returns {boolean} True if all rules created successfully
  */
 function createCircuitRules(self, circuit) {
-  var ctrlIds = getCircuitCtrlIds(circuit.name);
-  var ruleNamePrefix = getCircuitRuleNamePrefix(self, circuit.name);
-  var storageKey = getTargetTempStorageKey(circuit.name);
-  var vdCtrlEnable = self.vd.devObj.getControl(vdCtrl.ruleEnabled);
-
-  // Works when the scenario is disabled too, so crossed setpoints
-  // show up right away
-  var ruleId = defineRule(ruleNamePrefix + 'set_target_t', {
-    whenChanged: [self.genNames.vDevice + '/' + ctrlIds.targetTemp],
-    then: function onTargetTempChanged(newValue) {
-      try {
-        self.setPsUserSetting(storageKey, newValue);
-        log.debug(
-          '{} "{}" saved in persistent storage',
-          storageKey,
-          newValue
-        );
-      } catch (err) {
-        log.error('Error saving {} to storage: {}', storageKey, err);
-      }
-
-      var isEnabled = vdCtrlEnable.getValue();
-      var isCrossingChanged = updateSetpointsCrossing(self);
-      if (isCrossingChanged) {
-        // Channels of a disabled scenario stay untouched
-        if (isEnabled) {
-          self.ctx.switcher.start();
-        }
-        self.setState(self.computeState(isEnabled));
-      } else if (canRegulate(self)) {
-        self.ctx.switcher.updateActiveCircuit();
-      }
-    },
-  });
-  if (!ruleId) {
-    log.error('Failed to create {} target temperature rule', circuit.name);
-    return false;
-  }
-  log.debug(
-    '{} target temperature rule created with ID "{}"',
-    circuit.name,
-    ruleId
-  );
-
   if (circuit.cfg.controlMode !== 'pid') {
     return true;
   }
 
-  ruleId = defineRule(ruleNamePrefix + 'pid_reset', {
+  var ctrlIds = getCircuitCtrlIds(circuit.name);
+  var ruleNamePrefix = getCircuitRuleNamePrefix(self, circuit.name);
+
+  var ruleId = defineRule(ruleNamePrefix + 'pid_reset', {
     whenChanged: [self.genNames.vDevice + '/' + ctrlIds.pidReset],
     then: function onPidReset() {
       circuit.regulator.reset();
@@ -1177,6 +1229,7 @@ function createErrorRules(self, cfg) {
  */
 function createRules(self, cfg) {
   var vdCtrlCurTemp = self.vd.devObj.getControl(vdCtrl.curTemp);
+  var isBothCircuits = hasBothCircuits(cfg);
 
   // Picks the active circuit by the temperature
   var ruleId = defineRule(self.genNames.ruleTempChanged, {
@@ -1203,9 +1256,11 @@ function createRules(self, cfg) {
         self.ctx.switcher.start();
         return;
       }
-      if (self.ctx.suppressNextDisable) {
-        self.ctx.suppressNextDisable = false;
-        log.debug('Skipping initial disable from storage restore');
+      // Only a started thermostat stops. At start, the base class can write
+      // rule_enabled=false from storage or not, and the actuators stay as
+      // they are
+      if (!self.ctx.switcher.isStarted) {
+        log.debug('Thermostat is not started, skipping stop');
         return;
       }
       self.ctx.switcher.stop();
@@ -1217,6 +1272,60 @@ function createRules(self, cfg) {
   }
   // This rule is not managed when user use switch enable/disable in vdev
   log.debug('Scenario status rule created with ID "{}"', ruleId);
+
+  // Works when the scenario is disabled too, so the value is not lost
+  ruleId = defineRule(self.genNames.ruleSetTargetTemp, {
+    whenChanged: [self.genNames.vDevice + '/' + vdCtrl.targetTemp],
+    then: function onTargetTempChanged(newValue) {
+      try {
+        self.setPsUserSetting(storageKeys.targetTemp, newValue);
+        log.debug('Target temperature "{}" saved in storage', newValue);
+      } catch (err) {
+        log.error('Error saving target temperature to storage: {}', err);
+      }
+
+      if (isBothCircuits) {
+        self.vd.devObj
+          .getControl(vdCtrl.coolingTargetTemp)
+          .setValue(getCoolingTargetTemp(cfg, newValue));
+      }
+
+      if (canRegulate(self)) {
+        self.ctx.switcher.updateActiveCircuit();
+      }
+    },
+  });
+  if (!ruleId) {
+    log.error('Failed to create target temperature rule');
+    return false;
+  }
+  // This rule not disable when user use switch in virtual device
+  log.debug('Target temperature rule created with ID "{}"', ruleId);
+
+  if (isBothCircuits) {
+    ruleId = defineRule(self.genNames.ruleSetMode, {
+      whenChanged: [self.genNames.vDevice + '/' + vdCtrl.mode],
+      then: function onModeChanged(newValue) {
+        try {
+          self.setPsUserSetting(storageKeys.mode, newValue);
+          log.debug('Mode "{}" saved in storage', newValue);
+        } catch (err) {
+          log.error('Error saving mode to storage: {}', err);
+        }
+
+        self.ctx.switcher.select(getSelectedCircuitName(newValue));
+        if (canRegulate(self)) {
+          self.ctx.switcher.updateActiveCircuit();
+        }
+      },
+    });
+    if (!ruleId) {
+      log.error('Failed to create mode rule');
+      return false;
+    }
+    // This rule not disable when user use switch in virtual device
+    log.debug('Mode rule created with ID "{}"', ruleId);
+  }
 
   var circuitNames = Object.keys(self.ctx.circuits);
   for (var i = 0; i < circuitNames.length; i++) {
@@ -1248,17 +1357,11 @@ ThermostatScenario.prototype.initSpecific = function (deviceTitle, cfg) {
   log.debug('Start init thermostat scenario');
   log.setLabel(loggerFileLabel + '/' + this.idPrefix);
 
-  // Restore the target temperature of each circuit from storage
-  var initialTemps = {};
-  getEnabledCircuitNames(cfg).forEach(function restoreTemp(circuitName) {
-    initialTemps[circuitName] = restoreTargetTemperature(
-      self,
-      circuitName,
-      cfg[circuitName]
-    );
-  });
+  // Restore the values set from the virtual device
+  var initialTemp = restoreTargetTemperature(this, cfg);
+  var initialMode = restoreMode(this);
 
-  addCustomControlsToVirtualDevice(this, cfg, initialTemps);
+  addCustomControlsToVirtualDevice(this, cfg, initialTemp, initialMode);
 
   getEnabledCircuitNames(cfg).forEach(function initCircuit(circuitName) {
     self.ctx.circuits[circuitName] = createCircuit(
@@ -1268,18 +1371,13 @@ ThermostatScenario.prototype.initSpecific = function (deviceTitle, cfg) {
     );
   });
   this.ctx.switcher = new CircuitSwitcher(this.ctx.circuits, log);
+  this.ctx.switcher.select(getSelectedCircuitName(initialMode));
 
   // Create all rules
   var rulesCreated = createRules(this, cfg);
 
   if (rulesCreated) {
     var enabledFromStorage = this.getPsUserSetting(vdCtrl.ruleEnabled, true);
-    if (!enabledFromStorage) {
-      this.ctx.suppressNextDisable = true;
-    }
-
-    // Setpoints saved from the card may cross even with a valid config
-    updateSetpointsCrossing(this);
     if (enabledFromStorage) {
       this.ctx.switcher.start();
     }

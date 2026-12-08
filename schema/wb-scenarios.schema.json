@@ -784,116 +784,11 @@
             "patternmessage": "generalErrorRegexpPatternMessageGeneralType"
           }
         },
-        "temperatureSensor": {
-          "type": "string",
-          "_format": "wb-autocomplete",
-          "title": "thermostatTemperatureSensorTitle",
-          "pattern": "^[^/+#]+/[^/+#]+$",
-          "propertyOrder": 3,
-          "options": {
-            "grid_columns": 12,
-            "inputAttributes": {
-              "placeholder": "generalMqttTopicNamePlaceholder"
-            },
-            "wb": {
-              "data": "devices"
-            },
-            "patternmessage": "generalErrorRegexpPatternMessageMqttTopicName"
-          },
-          "minLength": 1
-        },
-        "targetTemperatureStep": {
-          "type": "number",
-          "title": "thermostatTargetTemperatureStepTitle",
-          "default": 0.1,
-          "minimum": 0,
-          "exclusiveMinimum": true,
-          "propertyOrder": 4,
-          "options": {
-            "grid_columns": 12
-          }
-        },
-        "isHeatingEnabled": {
-          "type": "boolean",
-          "title": "thermostatHeatingEnabledTitle",
-          "default": true,
-          "_format": "checkbox",
-          "propertyOrder": 5,
-          "options": {
-            "grid_columns": 12
-          }
-        },
-        "heating": {
-          "$ref": "#/definitions/thermostatCircuit",
-          "title": "thermostatHeatingTitle",
-          "propertyOrder": 6,
-          "properties": {
-            "targetTemperature": { "default": 22 }
-          },
-          "options": {
-            "dependencies": {
-              "isHeatingEnabled": true
-            }
-          }
-        },
-        "isCoolingEnabled": {
-          "type": "boolean",
-          "title": "thermostatCoolingEnabledTitle",
-          "default": false,
-          "_format": "checkbox",
-          "propertyOrder": 7,
-          "options": {
-            "grid_columns": 12
-          }
-        },
-        "cooling": {
-          "$ref": "#/definitions/thermostatCircuit",
-          "title": "thermostatCoolingTitle",
-          "propertyOrder": 8,
-          "properties": {
-            "targetTemperature": { "default": 26 }
-          },
-          "options": {
-            "dependencies": {
-              "isCoolingEnabled": true
-            }
-          }
-        }
-      },
-      "required": [
-        "scenarioType",
-        "componentVersion",
-        "name",
-        "temperatureSensor",
-        "isHeatingEnabled",
-        "isCoolingEnabled"
-      ],
-      "defaultProperties": [
-        "scenarioType",
-        "componentVersion",
-        "name",
-        "temperatureSensor",
-        "isHeatingEnabled",
-        "heating",
-        "isCoolingEnabled",
-        "cooling"
-      ]
-    },
-    "thermostatCircuit": {
-      "type": "object",
-      "_format": "grid",
-      "options": {
-        "grid_columns": 12,
-        "disable_collapse": true,
-        "disable_edit_json": true,
-        "disable_properties": true,
-        "wb": { "show_editor": true }
-      },
-      "properties": {
         "targetTemperature": {
           "type": "number",
           "title": "thermostatTargetTemperatureTitle",
-          "propertyOrder": 1,
+          "default": 22,
+          "propertyOrder": 4,
           "options": {
             "grid_columns": 12
           }
@@ -901,7 +796,7 @@
         "temperatureLimits": {
           "type": "object",
           "title": "thermostatTempLimitsObjTitle",
-          "propertyOrder": 2,
+          "propertyOrder": 5,
           "_format": "grid",
           "options": {
             "disable_collapse": true,
@@ -929,13 +824,130 @@
             }
           }
         },
+        "targetTemperatureStep": {
+          "type": "number",
+          "title": "thermostatTargetTemperatureStepTitle",
+          "default": 0.1,
+          "minimum": 0,
+          "exclusiveMinimum": true,
+          "propertyOrder": 6,
+          "options": {
+            "grid_columns": 12
+          }
+        },
+        "temperatureSensor": {
+          "type": "string",
+          "_format": "wb-autocomplete",
+          "title": "thermostatTemperatureSensorTitle",
+          "pattern": "^[^/+#]+/[^/+#]+$",
+          "propertyOrder": 3,
+          "options": {
+            "grid_columns": 12,
+            "inputAttributes": {
+              "placeholder": "generalMqttTopicNamePlaceholder"
+            },
+            "wb": {
+              "data": "devices"
+            },
+            "patternmessage": "generalErrorRegexpPatternMessageMqttTopicName"
+          },
+          "minLength": 1
+        },
+        "isHeatingEnabled": {
+          "type": "boolean",
+          "title": "thermostatHeatingEnabledTitle",
+          "default": true,
+          "_format": "checkbox",
+          "propertyOrder": 7,
+          "options": {
+            "grid_columns": 12
+          }
+        },
+        "heating": {
+          "$ref": "#/definitions/thermostatCircuit",
+          "title": "thermostatHeatingTitle",
+          "propertyOrder": 8,
+          "options": {
+            "dependencies": {
+              "isHeatingEnabled": true
+            }
+          }
+        },
+        "isCoolingEnabled": {
+          "type": "boolean",
+          "title": "thermostatCoolingEnabledTitle",
+          "default": false,
+          "_format": "checkbox",
+          "propertyOrder": 9,
+          "options": {
+            "grid_columns": 12
+          }
+        },
+        "cooling": {
+          "$ref": "#/definitions/thermostatCircuit",
+          "title": "thermostatCoolingTitle",
+          "propertyOrder": 10,
+          "properties": {
+            "targetTemperatureOffset": {
+              "type": "number",
+              "title": "thermostatTargetTemperatureOffsetTitle",
+              "description": "thermostatTargetTemperatureOffsetDescription",
+              "default": 2,
+              "minimum": 1,
+              "propertyOrder": 2,
+              "options": {
+                "grid_columns": 12
+              }
+            }
+          },
+          "options": {
+            "dependencies": {
+              "isCoolingEnabled": true
+            }
+          }
+        }
+      },
+      "required": [
+        "scenarioType",
+        "componentVersion",
+        "name",
+        "targetTemperature",
+        "temperatureLimits",
+        "temperatureSensor",
+        "isHeatingEnabled",
+        "isCoolingEnabled"
+      ],
+      "defaultProperties": [
+        "scenarioType",
+        "componentVersion",
+        "name",
+        "targetTemperature",
+        "temperatureLimits",
+        "temperatureSensor",
+        "isHeatingEnabled",
+        "heating",
+        "isCoolingEnabled",
+        "cooling"
+      ]
+    },
+    "thermostatCircuit": {
+      "type": "object",
+      "_format": "grid",
+      "options": {
+        "grid_columns": 12,
+        "disable_collapse": true,
+        "disable_edit_json": true,
+        "disable_properties": true,
+        "wb": { "show_editor": true }
+      },
+      "properties": {
         "controlMode": {
           "type": "string",
           "title": "thermostatControlModeTitle",
           "description": "thermostatControlModeDescription",
           "enum": ["hysteresis", "pid"],
           "default": "hysteresis",
-          "propertyOrder": 3,
+          "propertyOrder": 1,
           "options": {
             "grid_columns": 12,
             "enum_titles": [
@@ -949,7 +961,7 @@
           "title": "thermostatHysteresisTitle",
           "description": "thermostatHysteresisDescription",
           "default": 1,
-          "propertyOrder": 4,
+          "propertyOrder": 3,
           "options": {
             "grid_columns": 12,
             "wb": { "show_editor": true },
@@ -962,7 +974,7 @@
           "type": "object",
           "title": "thermostatPidSettingsTitle",
           "_format": "grid",
-          "propertyOrder": 5,
+          "propertyOrder": 4,
           "options": {
             "grid_columns": 12,
             "disable_collapse": true,
@@ -1078,7 +1090,7 @@
         "actuators": {
           "type": "array",
           "minItems": 1,
-          "propertyOrder": 6,
+          "propertyOrder": 5,
           "title": "thermostatActuatorsTitle",
           "description": "thermostatActuatorsDescription",
           "_format": "table",
@@ -1131,12 +1143,7 @@
           }
         }
       },
-      "required": [
-        "targetTemperature",
-        "temperatureLimits",
-        "controlMode",
-        "actuators"
-      ]
+      "required": ["controlMode", "actuators"]
     },
     "schedule": {
       "type": "object",
@@ -2663,7 +2670,7 @@
       "lightControlLightSwitchesObjTitle": "Switch",
 
       "thermostatScenarioName": "Thermostat",
-      "thermostatScenarioDescription": "Temperature control for discrete (ON/OFF) outputs — relays, valves, boilers, air conditioners. Heating and cooling are enabled separately, each with its own setpoint and mode.<br><br>Available modes:<br>• <b>Hysteresis</b> — heating turns on below the setpoint and off above it, cooling the other way round. Simple and reliable, suits systems with high thermal inertia (underfloor heating, radiators).<br>• <b>PID</b> — PID controller with PWM. The PID engine computes power 0–100%, which is split into an ON interval and an OFF interval within a fixed cycle. Holds the setpoint and protects the relay via min ON/OFF time.",
+      "thermostatScenarioDescription": "Temperature control for discrete (ON/OFF) outputs — relays, valves, boilers, air conditioners. Heating and cooling are enabled separately and share the target temperature. With both enabled the widget gets a mode: auto, heating or cooling.<br><br>Available modes:<br>• <b>Hysteresis</b> — heating turns on below the setpoint and off above it, cooling the other way round. Simple and reliable, suits systems with high thermal inertia (underfloor heating, radiators).<br>• <b>PID</b> — PID controller with PWM. The PID engine computes power 0–100%, which is split into an ON interval and an OFF interval within a fixed cycle. Holds the setpoint and protects the relay via min ON/OFF time.",
       "thermostatDefaultInputName": "Heater",
       "thermostatTargetTemperatureTitle": "Target Temperature (°C)",
       "thermostatTempLimitsObjTitle": "Temperature Adjustment Limits in Widget",
@@ -2677,6 +2684,8 @@
       "thermostatHeatingTitle": "Heating Settings",
       "thermostatCoolingEnabledTitle": "Enable Cooling",
       "thermostatCoolingTitle": "Cooling Settings",
+      "thermostatTargetTemperatureOffsetTitle": "Gap Between Heating and Cooling (°C)",
+      "thermostatTargetTemperatureOffsetDescription": "Cooling holds the target temperature plus this gap, heating holds the target temperature itself. Works only when heating is enabled too. For slow heating, such as underfloor heating, set a larger gap.",
       "thermostatActuatorsTitle": "Control Channels",
       "thermostatActuatorsDescription": "Channels the thermostat controls when this circuit is running",
       "thermostatActuatorObjTitle": "Channel",
@@ -2879,7 +2888,7 @@
       "lightControlOpeningSensorsEnumWhenEnabled": "Когда включилось",
 
       "thermostatScenarioName": "Термостат",
-      "thermostatScenarioDescription": "Регулирование температуры для дискретных (ON/OFF) выходов — реле, клапанов, котлов, кондиционеров. Нагрев и охлаждение включаются отдельно, у каждого своя заданная температура и свой режим.<br><br>Доступные режимы:<br>• <b>Гистерезис</b> — нагрев включается ниже уставки и выключается выше неё, охлаждение наоборот. Просто, надёжно, подходит для систем с большой тепловой инерцией (тёплый пол, радиаторы).<br>• <b>ПИД</b> — ПИД-регулятор с ШИМ. Алгоритм считает требуемую мощность 0–100 %, которая разбивается на интервал включения и выключения внутри фиксированного периода. Держит уставку при минимальных колебаниях, а минимальное время вкл/выкл защищает реле.",
+      "thermostatScenarioDescription": "Регулирование температуры для дискретных (ON/OFF) выходов — реле, клапанов, котлов, кондиционеров. Нагрев и охлаждение включаются отдельно, заданная температура у них общая. Если включены оба, в виджете появляется режим: авто, нагрев или охлаждение.<br><br>Доступные режимы:<br>• <b>Гистерезис</b> — нагрев включается ниже уставки и выключается выше неё, охлаждение наоборот. Просто, надёжно, подходит для систем с большой тепловой инерцией (тёплый пол, радиаторы).<br>• <b>ПИД</b> — ПИД-регулятор с ШИМ. Алгоритм считает требуемую мощность 0–100 %, которая разбивается на интервал включения и выключения внутри фиксированного периода. Держит уставку при минимальных колебаниях, а минимальное время вкл/выкл защищает реле.",
       "thermostatDefaultInputName": "Теплый пол в комнате",
       "thermostatTargetTemperatureTitle": "Заданная температура (°C)",
       "thermostatTempLimitsObjTitle": "Границы изменения температуры в виджете",
@@ -2893,6 +2902,8 @@
       "thermostatHeatingTitle": "Настройки нагрева",
       "thermostatCoolingEnabledTitle": "Включить охлаждение",
       "thermostatCoolingTitle": "Настройки охлаждения",
+      "thermostatTargetTemperatureOffsetTitle": "Зазор между нагревом и охлаждением (°C)",
+      "thermostatTargetTemperatureOffsetDescription": "Охлаждение держит заданную температуру плюс этот зазор, нагрев держит саму заданную температуру. Работает, только когда включён и нагрев. Для медленного отопления, например тёплого пола, ставьте зазор больше.",
       "thermostatActuatorsTitle": "Каналы управления",
       "thermostatActuatorsDescription": "Каналы, которыми термостат управляет при работе этого контура",
       "thermostatActuatorObjTitle": "Канал",

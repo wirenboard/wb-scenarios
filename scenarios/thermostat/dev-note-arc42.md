@@ -16,10 +16,11 @@
 ### 1.2. Функциональные требования
 
 - Поддержание целевой температуры с настраиваемым гистерезисом или с помощью PID‑регулятора
-- Нагрев и охлаждение включаются независимо, у каждого контура своя уставка,
-  свои границы ползунка, свой режим и свой список актуаторов
-- Одновременно работает только один контур, его выбирает сценарий по температуре
-- Уставка нагрева должна быть ниже уставки охлаждения, иначе это ошибка настройки
+- Нагрев и охлаждение включаются независимо, у каждого контура свой режим и
+  свой список актуаторов. Уставка и границы ползунка общие
+- Охлаждение при обоих контурах держит уставку плюс зазор, не меньше 1 °C
+- Одновременно работает только один контур. Режим работы на карточке выбирает
+  его по температуре («Авто») или оставляет один («Нагрев», «Охлаждение»)
 - Управление массивом актуаторов (один или несколько)
 - Инверсия логики управления для отдельных актуаторов (`setEnable`/`setDisable`)
 - Сохранение целевой температуры в persistent storage между перезапусками
@@ -166,22 +167,22 @@ desiredValue = shouldWork === (behaviorType === 'setEnable')
 
 ### 4.3. Persistent Storage
 
-Целевая температура каждого контура сохраняется через ScenarioBase API:
+Целевая температура и режим работы сохраняются через ScenarioBase API:
 
 ```
-this.getPsUserSetting('heatingTargetTemp', defaultValue)
-this.setPsUserSetting('heatingTargetTemp', value)
+this.getPsUserSetting('targetTemp', defaultValue)
+this.setPsUserSetting('targetTemp', value)
 ```
 
 Хранится в общем хранилище `wb-scenarios-common-persistent-data`:
 
 ```
-scenariosRegistry[idPrefix].userSettings.heatingTargetTemp = <number>
-scenariosRegistry[idPrefix].userSettings.coolingTargetTemp = <number>
+scenariosRegistry[idPrefix].userSettings.targetTemp = <number>
+scenariosRegistry[idPrefix].userSettings.mode = <0 | 1 | 2>
 ```
 
-Если ключа нагрева ещё нет, целевая температура нагрева берётся из ключа
-`targetTemp`, в котором её хранили до разделения на контуры.
+Режим пишется, только когда включены оба контура. Без сохранённого режима
+сценарий работает в «Авто».
 
 При первом запуске выполняется одноразовая миграция из старого
 хранилища `wbscThermostatSettings` (до версии 1.7.6).
@@ -210,8 +211,8 @@ scenariosRegistry[idPrefix].userSettings.coolingTargetTemp = <number>
 включён, если есть его блок. Имя контура совпадает с направлением теплового
 потока (`HeatFlowDirection.HEATING` или `HeatFlowDirection.COOLING`).
 
-Сценарий (`thermostat.mod.js`) отвечает за датчик, ошибки, уставки, выбор
-активного контура и виртуальное устройство. Алгоритм контура живёт в
+Сценарий (`thermostat.mod.js`) отвечает за датчик, ошибки, уставку, режим
+работы, выбор активного контура и виртуальное устройство. Алгоритм контура живёт в
 регуляторе, выбранном параметром `controlMode` блока:
 
 - `HysteresisRegulator` из `thermostat-hysteresis.mod.js`,
@@ -219,13 +220,13 @@ scenariosRegistry[idPrefix].userSettings.coolingTargetTemp = <number>
 
 Регулятор получает объект контура `Circuit` и берёт из него эти поля:
 
-| Поле             | Назначение                                              |
-| ---------------- | ------------------------------------------------------- |
-| `name`           | Имя контура, с него начинаются строки лога контура      |
-| `getTemperature` | Текущая температура датчика                             |
-| `getSetpoint`    | Уставка контура с ползунка виртуального устройства      |
-| `setWorking`     | Включить или выключить контур, записать каналы и статус |
-| `log`            | Логгер сценария                                         |
+| Поле             | Назначение                                                 |
+| ---------------- | ---------------------------------------------------------- |
+| `name`           | Имя контура, с него начинаются строки лога контура         |
+| `getTemperature` | Текущая температура датчика                                |
+| `getSetpoint`    | Уставка с ползунка, у охлаждения при двух контурах + зазор |
+| `setWorking`     | Включить или выключить контур, записать каналы и статус    |
+| `log`            | Логгер сценария                                            |
 
 Оба регулятора реализуют `start`, `stop` и `update`. Регулятор не знает о
 втором контуре и работает так же, как в сценарии с одним контуром.
@@ -239,6 +240,10 @@ scenariosRegistry[idPrefix].userSettings.coolingTargetTemp = <number>
 `src/circuit-switcher.mod.js` при изменении температуры и уставки. Модуль не
 знает полей конфига и имён контролов, поэтому подходит любому сценарию с
 нагревом и охлаждением.
+
+При одном контуре активен он. Контур, выбранный через `select()`, активен при
+любой температуре. Иначе, в режиме «Авто», активный контур зависит от
+температуры:
 
 - Температура ниже уставки нагрева. Активен нагрев.
 - Температура выше уставки охлаждения. Активно охлаждение.
@@ -260,24 +265,33 @@ scenariosRegistry[idPrefix].userSettings.coolingTargetTemp = <number>
 своему гистерезису работал бы дальше. Охлаждение так же не опускает её ниже
 уставки нагрева.
 
-### 4.7. Пересечение уставок
+### 4.7. Уставка, зазор и режим работы
 
-При обоих контурах уставка нагрева должна быть ниже уставки охлаждения.
+Уставка на карточке одна, `target_temperature`. Нагрев держит её саму.
+Охлаждение при обоих контурах держит уставку плюс зазор `targetTempOffset`
+из блока охлаждения. Зазор не меньше 1 °C, по умолчанию 2 °C, поэтому уставки
+контуров не пересекаются. Охлаждение без нагрева держит саму уставку, зазор
+не используется. Уставку охлаждения показывает контрол только для чтения
+`cooling_target_temperature`, правило ползунка обновляет его вместе с
+уставкой.
 
-- В конфиге пересечение ловит `validateCfg`, сценарий не стартует (`CONFIG_INVALID`).
-- С карточки пересечение ловит `checkSetpoints()` переключателя при изменении
-  любого ползунка и при инициализации, ведь сохранённые уставки могут пересечься
-  и при верном конфиге. Оба контура останавливаются, `updateSetpointsCrossing`
-  сценария ставит на оба ползунка ошибку `r`, `computeState` возвращает
-  `CONFIG_INVALID`. После исправления ошибки снимаются, и если сценарий включён,
-  `start()` снова выбирает активный контур.
+Проверки, что зазор не меньше суммы гистерезисов или зон нечувствительности
+контуров, нет. Петли гистерезиса могут перекрываться: после остановки одного
+контура второй всё равно ждёт своего порога включения. Запас на инерцию
+помещения, например тёплого пола, выбирает пользователь.
 
-Правило ползунка не отключается вместе со сценарием, поэтому пересечение видно
-и в выключенном сценарии, а уставка сохраняется в хранилище. Актуаторы
-выключенного сценария при этом не трогаются. Включение сценария при пересечении
-оставляет оба контура выключенными.
+При обоих контурах на карточке есть режим работы `mode`:
 
-Минимального зазора между уставками нет. Запас на инерцию помещения выбирает пользователь.
+| Значение | Режим      | Что делает `CircuitSwitcher`                          |
+| -------- | ---------- | ----------------------------------------------------- |
+| 0        | Авто       | Выбирает активный контур по температуре, раздел 4.6   |
+| 1        | Нагрев     | `select('heating')`, работает только нагрев           |
+| 2        | Охлаждение | `select('cooling')`, работает только охлаждение       |
+
+Смена режима уставки контуров не меняет. Правило режима сохраняет значение в
+хранилище, вызывает `select()` и, если сценарий включён,
+`updateActiveCircuit()`. При одном контуре переключатель всегда берёт его, и
+сохранённый режим не мешает.
 
 ---
 
@@ -314,27 +328,33 @@ wb-scenarios-migrate                     # Миграции конфигурац
 ThermostatScenario extends ScenarioBase
 │
 ├── generateNames(idPrefix)
-│   → vDevice, ruleTempChanged, ruleSetScStatus, ruleSensorErr
+│   → vDevice, ruleTempChanged, ruleSetScStatus, ruleSetTargetTemp,
+│     ruleSetMode, ruleSensorErr
 │
 ├── defineControlsWaitConfig(cfg)
 │   → [tempSensor, ...actuators[].mqttTopicName обоих контуров]
 │
 ├── validateCfg(cfg)
-│   → targetTempStep, sensorType, хотя бы один контур,
-│     для каждого контура limits, targetTemp, hysteresis, pidSettings, actuators,
-│     повтор канала во всех списках, между контурами пересечение уставок
+│   → targetTempStep, limits, targetTemp, sensorType, хотя бы один контур,
+│     для каждого контура hysteresis, pidSettings, actuators,
+│     повтор канала во всех списках, при двух контурах зазор >= 1
 │
 ├── computeState(isEnabled)
-│   → ошибка канала > пересечение уставок > вкл/выкл
+│   → ошибка канала > вкл/выкл
 │
 └── initSpecific(name, cfg)
     │
-    ├── restoreTargetTemperature()     # для каждого включённого контура
-    │   ├── getPsUserSetting('<контур>TargetTemp')
-    │   ├── у нагрева — прежний ключ targetTemp и wbscThermostatSettings
+    ├── restoreTargetTemperature()
+    │   ├── getPsUserSetting('targetTemp')
+    │   ├── миграция из wbscThermostatSettings
     │   └── валидация диапазона
     │
+    ├── restoreMode()                  # getPsUserSetting('mode'), иначе «Авто»
+    │
     ├── addCustomControlsToVirtualDevice()
+    │   ├── mode (value, enum)         # только при двух контурах
+    │   ├── target_temperature (range)
+    │   ├── cooling_target_temperature # только при двух контурах, readonly
     │   ├── current_temperature (value, readonly)
     │   └── addCircuitControls()       # для каждого включённого контура
     │
@@ -342,22 +362,24 @@ ThermostatScenario extends ScenarioBase
     │   → объект контура Circuit с регулятором
     │
     ├── new CircuitSwitcher(ctx.circuits, log) → ctx.switcher
+    ├── switcher.select()              # контур сохранённого режима, в «Авто» null
     │
     ├── createRules()
     │   ├── ruleTempChanged            # whenChanged tempSensor
     │   │   → обновить curTemp VD, switcher.updateActiveCircuit()
     │   ├── ruleSetScStatus            # whenChanged rule_enabled
-    │   │   → ON: switcher.start(), OFF: switcher.stop()
-    │   ├── для каждого контура
-    │   │   ├── <контур>_set_target_t  # whenChanged <контур>_target_temperature
-    │   │   │   → сохранить в PS, проверить пересечение, switcher.updateActiveCircuit()
-    │   │   └── <контур>_pid_reset     # только PID, whenChanged <контур>_pid_reset
-    │   │       → reset() у регулятора
+    │   │   → ON: switcher.start(), OFF: switcher.stop() (если isStarted)
+    │   ├── ruleSetTargetTemp          # whenChanged target_temperature
+    │   │   → сохранить в PS, обновить cooling_target_temperature,
+    │   │     switcher.updateActiveCircuit()
+    │   ├── ruleSetMode                # только при двух контурах, whenChanged mode
+    │   │   → сохранить в PS, switcher.select(), switcher.updateActiveCircuit()
+    │   ├── <контур>_pid_reset         # только PID, whenChanged <контур>_pid_reset
+    │   │   → reset() у регулятора
     │   └── правила ошибок
     │       ├── ruleSensorErr          # targetVdCtrl = curTemp
     │       └── <контур>_actuator_err_N # targetVdCtrl = <контур>_actuator_status
     │
-    ├── updateSetpointsCrossing()
     └── switcher.start()               # если сценарий включён
 ```
 
@@ -367,18 +389,20 @@ ThermostatScenario extends ScenarioBase
 
 Создаётся `wbsc_<idPrefix>` с контролами:
 
-| Контрол                       | Тип              | Описание                                                                   |
-| ----------------------------- | ---------------- | -------------------------------------------------------------------------- |
-| `rule_enabled`                | switch           | Вкл/выкл сценария (из базового класса)                                     |
-| `state`                       | enum, readonly   | Состояние сценария, включая ошибку канала (из базового класса)             |
-| `current_temperature`         | value, readonly  | Текущее показание датчика                                                  |
-| `<контур>_target_temperature` | range            | Целевая температура (min..max), шаг ползунка в precision, по умолчанию 0.1 |
-| `<контур>_actuator_status`    | switch, readonly | Общий статус контура (логический)                                          |
-| `<контур>_output_power`       | value, readonly  | только PID, Выход ПИД-регулятора (0–100%)                                  |
-| `<контур>_output_timing`      | text, readonly   | только PID, Длительности вкл/выкл в текущем цикле, формат "on / off" (сек) |
-| `<контур>_pid_reset`          | pushbutton       | только PID, Кнопка сброса интегральной суммы ПИД                           |
+| Контрол                      | Тип              | Описание                                                                   |
+| ---------------------------- | ---------------- | -------------------------------------------------------------------------- |
+| `rule_enabled`               | switch           | Вкл/выкл сценария (из базового класса)                                     |
+| `state`                      | enum, readonly   | Состояние сценария, включая ошибку канала (из базового класса)             |
+| `mode`                       | value, enum      | только при двух контурах, Режим работы: 0 Авто, 1 Нагрев, 2 Охлаждение     |
+| `target_temperature`         | range            | Целевая температура (min..max), шаг ползунка в precision, по умолчанию 0.1 |
+| `cooling_target_temperature` | value, readonly  | только при двух контурах, Целевая температура + зазор                      |
+| `current_temperature`        | value, readonly  | Текущее показание датчика                                                  |
+| `<контур>_actuator_status`   | switch, readonly | Общий статус контура (логический)                                          |
+| `<контур>_output_power`      | value, readonly  | только PID, Выход ПИД-регулятора (0–100%)                                  |
+| `<контур>_output_timing`     | text, readonly   | только PID, Длительности вкл/выкл в текущем цикле, формат "on / off" (сек) |
+| `<контур>_pid_reset`         | pushbutton       | только PID, Кнопка сброса интегральной суммы ПИД                           |
 
-`<контур>` — `heating` или `cooling`, контролы создаются только для включённых контуров.
+`<контур>` — `heating` или `cooling`, контролы контура создаются только для включённых контуров.
 Per-actuator VD контролы НЕ создаются (решение: не засорять интерфейс).
 
 ---
@@ -404,23 +428,24 @@ Per-actuator VD контролы НЕ создаются (решение: не �
 `hysteresis`, если режим управления не задан, и переводит версию конфига 2
 в версию 3.
 
-Функция `migrate_thermostat_circuits` (1.10.9) переводит версию конфига 3 в версию 4.
-Поля `targetTemperature`, `temperatureLimits`, `controlMode`, `hysteresis`,
-`pidSettings` и `actuators` уходят в блок `heating`, ставятся
-`isHeatingEnabled: true` и `isCoolingEnabled: false`. Поле `targetTemperatureStep`
-остаётся на верхнем уровне.
+Функция `migrate_thermostat_circuits` (1.10.11) переводит версию конфига 3 в версию 4.
+Поля `controlMode`, `hysteresis`, `pidSettings` и `actuators` уходят в блок
+`heating`, ставятся `isHeatingEnabled: true` и `isCoolingEnabled: false`. Поля
+`targetTemperature`, `temperatureLimits` и `targetTemperatureStep` остаются на
+верхнем уровне.
 
 ```json
 // Было (componentVersion 3):
 { "componentVersion": 3, "targetTemperature": 22, "controlMode": "hysteresis", "hysteresis": 1, "actuators": [] }
 
 // Стало (componentVersion 4):
-{ "componentVersion": 4, "isHeatingEnabled": true, "heating": { "targetTemperature": 22, "controlMode": "hysteresis", "hysteresis": 1, "actuators": [] }, "isCoolingEnabled": false }
+{ "componentVersion": 4, "targetTemperature": 22, "isHeatingEnabled": true, "heating": { "controlMode": "hysteresis", "hysteresis": 1, "actuators": [] }, "isCoolingEnabled": false }
 ```
 
-Имена контролов виртуального устройства меняются вместе с конфигом
-(`target_temperature` → `heating_target_temperature` и т.д.). Ссылки на старые
-имена в панелях и правилах пользователя миграция не трогает.
+Имена контролов нагрева в виртуальном устройстве меняются вместе с конфигом
+(`actuator_status` → `heating_actuator_status` и т.д.), `target_temperature`
+остаётся. Ссылки на старые имена в панелях и правилах пользователя миграция не
+трогает.
 
 Запуск миграций при пакетном обновлении и загрузке после FIT описан в разделе
 [«Миграции конфигурации»](../../develop/install-variants-and-build-pkg.md#миграции-конфигурации).
@@ -437,7 +462,7 @@ Readonly на `rule_enabled` снимается только когда ВСЕ �
 ### 8.2. Температура вне диапазона после изменения лимитов
 
 Если сохранённая температура выходит за новые границы `tempLimitsMin`/`tempLimitsMax`,
-она сбрасывается на `targetTemp` контура с предупреждением в лог.
+она сбрасывается на `cfg.targetTemp` с предупреждением в лог.
 
 ### 8.3. Оптимизация записи
 
@@ -452,9 +477,11 @@ minOnTimeSec предотвращает слишком короткие импу
 
 ### 8.5. Подавление ложного выключения при старте
 
-При восстановлении rule_enabled = false из хранилища после перезагрузки wb-rules
-первое событие выключения игнорируется (suppressNextDisable), чтобы не сбрасывать
-вручную включенные актуаторы.
+Правило выключения останавливает контуры, только если переключатель запущен
+(`switcher.isStarted`). При старте wb-rules базовый класс пишет rule_enabled
+из хранилища, только если значение отличается от текущего. Переключатель
+в этот момент не запущен, и вручную включенные актуаторы не сбрасываются,
+пришло выключение или нет.
 
 ---
 

@@ -27,8 +27,8 @@
  * Switches the heating and cooling circuits of one scenario
  *
  * Heating works below its setpoint and cooling above its setpoint. Between
- * the setpoints the active circuit keeps working. The heating setpoint must
- * be below the cooling one, while it is not both circuits are off
+ * the setpoints the active circuit keeps working. A selected circuit works
+ * alone at any temperature
  *
  * @param {{heating: SwitchedCircuit, cooling: SwitchedCircuit}} circuits -
  *   Enabled circuits by name, a disabled circuit is absent
@@ -38,9 +38,19 @@
 function CircuitSwitcher(circuits, log) {
   this.circuits = circuits;
   this.log = log;
+  this.isStarted = false; // The scenario is on, start() was called last
   this.activeCircuit = null; // Circuit that regulates now, the other one is off
-  this.isSetpointsCrossed = false; // Heating setpoint is not below cooling one
+  this.selectedName = null; // Circuit that works alone, null to pick by temperature
 }
+
+/**
+ * Selects the circuit that works alone
+ * @param {string|null} circuitName - Circuit name, null to pick the circuit
+ *   by the temperature
+ */
+CircuitSwitcher.prototype.select = function select(circuitName) {
+  this.selectedName = circuitName;
+};
 
 /**
  * Picks the circuit that regulates at the current temperature
@@ -53,6 +63,9 @@ CircuitSwitcher.prototype._pickCircuit = function pickCircuit() {
   var cooling = this.circuits.cooling;
   if (!heating || !cooling) {
     return heating || cooling;
+  }
+  if (this.selectedName) {
+    return this.circuits[this.selectedName];
   }
 
   var curTemp = heating.getTemperature();
@@ -67,14 +80,10 @@ CircuitSwitcher.prototype._pickCircuit = function pickCircuit() {
 
 /**
  * Turns the inactive circuit off and starts the circuit picked for the
- * current temperature. While the setpoints cross both circuits are off
+ * current temperature
  */
 CircuitSwitcher.prototype.start = function start() {
-  if (this.isSetpointsCrossed) {
-    this.stop();
-    return;
-  }
-
+  this.isStarted = true;
   var self = this;
   var activeCircuit = this._pickCircuit();
   this.activeCircuit = activeCircuit;
@@ -90,10 +99,11 @@ CircuitSwitcher.prototype.start = function start() {
 };
 
 /**
- * Turns all circuits off
+ * Turns all circuits off until the next start()
  */
 CircuitSwitcher.prototype.stop = function stop() {
   var self = this;
+  this.isStarted = false;
   this.activeCircuit = null;
   Object.keys(this.circuits).forEach(function stopCircuit(name) {
     self.circuits[name].regulator.stop();
@@ -126,40 +136,5 @@ CircuitSwitcher.prototype.updateActiveCircuit =
     this.activeCircuit = nextCircuit;
     nextCircuit.regulator.start();
   };
-
-/**
- * Checks that the heating setpoint is below the cooling one
- * @returns {boolean} True if the check result changed
- */
-CircuitSwitcher.prototype.checkSetpoints = function checkSetpoints() {
-  var heating = this.circuits.heating;
-  var cooling = this.circuits.cooling;
-  if (!heating || !cooling) {
-    return false;
-  }
-
-  var heatingSetpoint = heating.getSetpoint();
-  var coolingSetpoint = cooling.getSetpoint();
-  var isCrossed = heatingSetpoint >= coolingSetpoint;
-  if (isCrossed === this.isSetpointsCrossed) {
-    return false;
-  }
-
-  this.isSetpointsCrossed = isCrossed;
-  if (isCrossed) {
-    this.log.error(
-      'Heating setpoint "{}" must be below cooling setpoint "{}"',
-      heatingSetpoint,
-      coolingSetpoint
-    );
-  } else {
-    this.log.info(
-      'Heating setpoint "{}" is below cooling setpoint "{}"',
-      heatingSetpoint,
-      coolingSetpoint
-    );
-  }
-  return true;
-};
 
 exports.CircuitSwitcher = CircuitSwitcher;
