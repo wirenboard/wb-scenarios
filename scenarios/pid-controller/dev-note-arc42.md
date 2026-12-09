@@ -162,7 +162,7 @@ PidControllerScenario (extends ScenarioBase)
 │   ├── cycleTimerId     (setTimeout ID)
 │   ├── pidOutput        (last output 0-100)
 │   ├── errorTimers      (debounce timers)
-│   └── suppressNextDisable (init flag)
+│   └── isControllingActuators (cycle controls actuators)
 │
 ├── generateNames(idPrefix)
 │   → vDevice, ruleSensorChanged, ruleSetScStatus,
@@ -188,9 +188,9 @@ PidControllerScenario (extends ScenarioBase)
 | Правило          | Триггер        | Действие                   |
 | ---------------- | -------------- | -------------------------- |
 | `sensor_changed` | Датчик         | Обновить VD current_value  |
-| `set_sc_status`  | rule_enabled   | Start/stop цикл, reset PID |
+| `set_sc_status`  | rule_enabled   | Start цикл, stop и reset PID (если isControllingActuators) |
 | `set_setpoint`   | setpoint       | Сохранить в storage        |
-| `pid_reset`      | Кнопка         | Reset интеграла, restart   |
+| `pid_reset`      | Кнопка         | Reset интеграла, restart (если isControllingActuators) |
 | `sensor_error`   | sensor#error   | Debounce then disable      |
 | `actuator_err_N` | actuator#error | Debounce then disable      |
 

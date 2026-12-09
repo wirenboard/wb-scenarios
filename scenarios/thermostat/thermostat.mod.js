@@ -111,11 +111,9 @@ function ThermostatScenario() {
   this.ctx = {
     errorTimers: {}, // Timers for error handling debounce
     errorCheckTimeoutMs: 10000, // 10s debounce time for errors
-    // Suppress the first disable event after init when storage says disabled.
-    // wb-rules creates VD with rule_enabled=true (forceDefault), then base class
-    // restores rule_enabled=false from storage, which fires the disable rule and
-    // would otherwise reset user-controlled actuators on every wb-rules restart.
-    suppressNextDisable: false,
+    // Set by startPidMode() and startHysteresis(), cleared by stopPidMode()
+    // and stopHysteresis()
+    isControllingActuators: false,
     // PID mode state
     pid: null, // PidEngine instance
     cycleTimerId: null, // setTimeout ID for next PWM cycle
@@ -578,6 +576,35 @@ function turnOffAllActuators(vdCtrlActuator, cfg) {
 }
 
 /**
+ * Start hysteresis mode: set the heating state for the current temperature
+ * @param {ThermostatScenario} self - Reference to the ThermostatScenario instance
+ * @param {ThermostatConfig} cfg - Configuration object
+ */
+function startHysteresis(self, cfg) {
+  self.ctx.isControllingActuators = true;
+  var data = {
+    curTemp: dev[cfg.tempSensor],
+    targetTemp: self.vd.devObj.getControl(vdCtrl.targetTemp).getValue(),
+    hysteresis: cfg.hysteresis,
+  };
+  updateHeatingState(
+    self.vd.devObj.getControl(vdCtrl.actuatorStatus),
+    cfg,
+    data
+  );
+}
+
+/**
+ * Stop hysteresis mode: turn off actuators
+ * @param {ThermostatScenario} self - Reference to the ThermostatScenario instance
+ * @param {ThermostatConfig} cfg - Configuration object
+ */
+function stopHysteresis(self, cfg) {
+  self.ctx.isControllingActuators = false;
+  turnOffAllActuators(self.vd.devObj.getControl(vdCtrl.actuatorStatus), cfg);
+}
+
+/**
  * Cancel all PID/PWM timers
  * @param {Object} ctx - Scenario runtime context
  */
@@ -743,6 +770,7 @@ function runPwmCycle(self, cfg) {
  */
 function stopPidMode(self, cfg) {
   cancelPidTimers(self.ctx);
+  self.ctx.isControllingActuators = false;
   applyHeatingToActuators(cfg.actuators, false);
   if (self.ctx.pid) {
     self.ctx.pid.reset();
@@ -769,6 +797,8 @@ function stopPidMode(self, cfg) {
  * @param {ThermostatConfig} cfg - Configuration object
  */
 function startPidMode(self, cfg) {
+  cancelPidTimers(self.ctx);
+  self.ctx.isControllingActuators = true;
   self.ctx.pwmCycleCount = 0;
   self.ctx.pidOutput = 0;
   self.ctx.lastComputeTime = null; // Reset timestamp on start
@@ -1034,21 +1064,17 @@ function createHysteresisRules(self, cfg) {
     whenChanged: [self.genNames.vDevice + '/' + vdCtrl.ruleEnabled],
     then: function (newValue, devName, cellName) {
       if (newValue) {
-        var data = {
-          curTemp: dev[cfg.tempSensor],
-          targetTemp: vdCtrlTargetTemp.getValue(),
-          hysteresis: cfg.hysteresis,
-        };
-        updateHeatingState(vdCtrlActuator, cfg, data);
+        startHysteresis(self, cfg);
       } else {
-        if (self.ctx.suppressNextDisable) {
-          self.ctx.suppressNextDisable = false;
+        // At start, the base class can write rule_enabled=false from
+        // storage. Only a started thermostat turns off the actuators
+        if (!self.ctx.isControllingActuators) {
           log.debug(
-            'Hysteresis: skipping initial disable from storage restore'
+            'Hysteresis: thermostat does not control actuators, skipping turn off'
           );
           return;
         }
-        turnOffAllActuators(vdCtrlActuator, cfg);
+        stopHysteresis(self, cfg);
       }
     },
   });
@@ -1132,9 +1158,10 @@ function createPidRules(self, cfg) {
       if (newValue) {
         startPidMode(self, cfg);
       } else {
-        if (self.ctx.suppressNextDisable) {
-          self.ctx.suppressNextDisable = false;
-          log.debug('PID: skipping initial disable from storage restore');
+        // At start, the base class can write rule_enabled=false from
+        // storage. Only a started PID mode stops and turns off the actuators
+        if (!self.ctx.isControllingActuators) {
+          log.debug('PID: mode does not control actuators, skipping stop');
           return;
         }
         stopPidMode(self, cfg);
@@ -1186,8 +1213,9 @@ function createPidRules(self, cfg) {
       log.debug('PID reset by user');
 
       // Restart cycle immediately with fresh PID compute
-      cancelPidTimers(self.ctx);
-      startPidMode(self, cfg);
+      if (self.ctx.isControllingActuators) {
+        startPidMode(self, cfg);
+      }
     },
   });
   if (!ruleId) {
@@ -1310,9 +1338,6 @@ ThermostatScenario.prototype.initSpecific = function (deviceTitle, cfg) {
 
   if (rulesCreated) {
     var enabledFromStorage = this.getPsUserSetting(vdCtrl.ruleEnabled, true);
-    if (!enabledFromStorage) {
-      this.ctx.suppressNextDisable = true;
-    }
 
     if (cfg.controlMode === 'pid') {
       this.ctx.pid = new PidEngine(
@@ -1326,14 +1351,7 @@ ThermostatScenario.prototype.initSpecific = function (deviceTitle, cfg) {
       }
     } else if (enabledFromStorage) {
       // Set initial heater state after initialization
-      var vdCtrlActuator = this.vd.devObj.getControl(vdCtrl.actuatorStatus);
-      var vdCtrlTargetTemp = this.vd.devObj.getControl(vdCtrl.targetTemp);
-      var data = {
-        curTemp: dev[cfg.tempSensor],
-        targetTemp: vdCtrlTargetTemp.getValue(),
-        hysteresis: cfg.hysteresis,
-      };
-      updateHeatingState(vdCtrlActuator, cfg, data);
+      startHysteresis(this, cfg);
     }
 
     log.debug(
