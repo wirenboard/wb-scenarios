@@ -162,7 +162,7 @@ PidControllerScenario (extends ScenarioBase)
 │   ├── cycleTimerId     (setTimeout ID)
 │   ├── pidOutput        (last output 0-100)
 │   ├── errorTimers      (debounce timers)
-│   └── isStarted        (cycle is started)
+│   └── isControllingActuators (cycle controls actuators)
 │
 ├── generateNames(idPrefix)
 │   → vDevice, ruleSensorChanged, ruleSetScStatus,
@@ -185,14 +185,14 @@ PidControllerScenario (extends ScenarioBase)
 
 ### 5.3. Правила (rules)
 
-| Правило          | Триггер        | Действие                                      |
-| ---------------- | -------------- | --------------------------------------------- |
-| `sensor_changed` | Датчик         | Обновить VD current_value                     |
-| `set_sc_status`  | rule_enabled   | Start цикл, stop и reset PID (если isStarted) |
-| `set_setpoint`   | setpoint       | Сохранить в storage                           |
-| `pid_reset`      | Кнопка         | Reset интеграла, restart (если isStarted)     |
-| `sensor_error`   | sensor#error   | Debounce then disable                         |
-| `actuator_err_N` | actuator#error | Debounce then disable                         |
+| Правило          | Триггер        | Действие                   |
+| ---------------- | -------------- | -------------------------- |
+| `sensor_changed` | Датчик         | Обновить VD current_value  |
+| `set_sc_status`  | rule_enabled   | Start цикл, stop и reset PID (если isControllingActuators) |
+| `set_setpoint`   | setpoint       | Сохранить в storage        |
+| `pid_reset`      | Кнопка         | Reset интеграла, restart (если isControllingActuators) |
+| `sensor_error`   | sensor#error   | Debounce then disable      |
+| `actuator_err_N` | actuator#error | Debounce then disable      |
 
 ---
 

@@ -3,7 +3,7 @@ wb-scenarios (1.10.10) stable; urgency=medium
   * Stop PID and thermostat on the first disable after start
   * Run one PID cycle after the scenario is enabled again
 
- -- Valerii Trofimov <valeriy.trofimov@wirenboard.com>  Wed, 02 Dec 2026 10:43:53 +0300
+ -- Valerii Trofimov <valeriy.trofimov@wirenboard.com>  Wed, 09 Dec 2026 17:52:05 +0300
 
 wb-scenarios (1.10.9) stable; urgency=medium
 

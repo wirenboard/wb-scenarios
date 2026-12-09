@@ -63,10 +63,8 @@ function PidControllerScenario() {
   this.ctx = {
     errorTimers: {}, // Timers for error handling debounce
     errorCheckTimeoutMs: 10000, // 10s debounce time for errors
-    // True while the calculation cycle operates. The disable rule stops only
-    // a started cycle. At start, the base class can write rule_enabled=false
-    // from storage or not, and the actuators stay as they are.
-    isStarted: false,
+    // True after startPidCycle() until stopPidCycle()
+    isControllingActuators: false,
     // PID mode state
     pid: null, // PidEngine instance
     cycleTimerId: null, // setTimeout ID for next cycle
@@ -473,7 +471,7 @@ function cancelCycleTimer(ctx) {
  */
 function startPidCycle(self, cfg) {
   cancelCycleTimer(self.ctx);
-  self.ctx.isStarted = true;
+  self.ctx.isControllingActuators = true;
   self.ctx.pidOutput = 0;
   self.ctx.lastComputeTime = null; // Reset timestamp on start
   runCalculationCycle(self, cfg);
@@ -487,7 +485,7 @@ function startPidCycle(self, cfg) {
  */
 function stopPidCycle(self, cfg) {
   cancelCycleTimer(self.ctx);
-  self.ctx.isStarted = false;
+  self.ctx.isControllingActuators = false;
   resetActuatorsToMin(cfg.actuators);
   if (self.ctx.pid) {
     self.ctx.pid.reset();
@@ -647,8 +645,10 @@ function createRules(self, cfg) {
       if (newValue) {
         startPidCycle(self, cfg);
       } else {
-        if (!self.ctx.isStarted) {
-          log.debug('PID calculation cycle is not started, skipping stop');
+        // At start, the base class can write rule_enabled=false from
+        // storage. Only a started cycle stops and resets the actuators
+        if (!self.ctx.isControllingActuators) {
+          log.debug('PID cycle does not control actuators, skipping stop');
           return;
         }
         stopPidCycle(self, cfg);
@@ -691,7 +691,7 @@ function createRules(self, cfg) {
       self.ctx.lastComputeTime = null; // Reset timestamp on PID reset
       log.debug('PID reset by user');
 
-      if (self.ctx.isStarted) {
+      if (self.ctx.isControllingActuators) {
         startPidCycle(self, cfg);
       }
     },
